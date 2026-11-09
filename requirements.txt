@@ -1,3 +1,5 @@
 numpy
 pandas
 pytest
+matplotlib
+mpi4py
