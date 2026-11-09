@@ -18,6 +18,8 @@ import json
 import os
 from collections import Counter
 
+import numpy as np
+
 
 def read_machine_list(path):
     """Return {machine: GPU count} from Philly's cluster_machine_list file.
@@ -76,6 +78,23 @@ def load_machines(path):
     """Read a CSV written by write_machines back into {machine: GPU count}."""
     with open(path, newline="") as f:
         return {row["machine"]: int(row["gpus"]) for row in csv.DictReader(f)}
+
+
+def shrink(machines, fraction, seed=0):
+    """A smaller cluster with the same mix of machine sizes.
+
+    Keeps round(fraction x count) machines of each size (2, 4, 8 GPUs),
+    picked at random with the given seed, so the same seed gives the same
+    cluster. Used to test schedulers under heavier load.
+    """
+    rng = np.random.default_rng(seed)
+    kept = {}
+    for size in sorted(set(machines.values())):
+        group = sorted(m for m in machines if machines[m] == size)
+        keep = round(fraction * len(group))
+        for i in sorted(rng.permutation(len(group))[:keep]):
+            kept[group[i]] = size
+    return kept
 
 
 def describe(machines):

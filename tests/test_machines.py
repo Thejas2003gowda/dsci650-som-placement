@@ -6,6 +6,7 @@ from sim.machines import (
     load_machines,
     machines_from_log,
     read_machine_list,
+    shrink,
     write_machines,
 )
 
@@ -50,3 +51,18 @@ def test_write_then_load_gives_back_the_same_machines(tmp_path):
 
 def test_describe_counts_machines_gpus_and_sizes():
     assert describe({"a": 2, "b": 8, "c": 8}) == "3 machines, 18 GPUs (1 x 2, 2 x 8)"
+
+
+def test_shrink_keeps_the_mix_of_machine_sizes():
+    machines = {f"a{i}": 2 for i in range(10)}
+    machines.update({f"b{i}": 8 for i in range(20)})
+    small = shrink(machines, 0.5)
+    sizes = sorted(small.values())
+    assert sizes.count(2) == 5 and sizes.count(8) == 10
+    assert all(machines[m] == g for m, g in small.items())   # only real machines, same sizes
+
+
+def test_shrink_repeats_with_the_same_seed_and_keeps_all_at_one():
+    machines = {f"m{i}": 8 for i in range(10)}
+    assert shrink(machines, 0.7, seed=3) == shrink(machines, 0.7, seed=3)
+    assert shrink(machines, 1.0) == machines

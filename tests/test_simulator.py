@@ -68,3 +68,43 @@ def test_summary_numbers():
     assert s["mean wait (min)"] == 1.0
     assert s["jobs that waited (%)"] == 50.0
     assert s["makespan (days)"] == 1.0
+
+
+def ujob(name, user, arrival, gpus, runtime):
+    return {"job_id": name, "user": user, "arrival": arrival, "num_gpus": gpus, "runtime": runtime}
+
+
+def test_sjf_starts_the_shorter_estimated_job_first():
+    # By t=103: user s has a finished 10 s job, user l a finished 100 s job.
+    # Machines a and b are busy until 201 and 501. At 201 one GPU frees up:
+    # SJF starts j4 (s, estimate 10) before j3 (l, estimate 100); FIFO does the opposite.
+    jobs = [
+        ujob("j0", "s", 0, 1, 10),
+        ujob("j1", "l", 0, 1, 100),
+        ujob("j2", "z", 101, 1, 100),
+        ujob("j5", "z", 101, 1, 400),
+        ujob("j3", "l", 102, 1, 100),
+        ujob("j4", "s", 103, 1, 10),
+    ]
+    sjf = by_id(simulate(jobs, {"a": 1, "b": 1}, queue="sjf"))
+    assert (sjf["j4"]["start"], sjf["j3"]["start"]) == (201, 211)
+    fifo = by_id(simulate(jobs, {"a": 1, "b": 1}, queue="fifo"))
+    assert (fifo["j3"]["start"], fifo["j4"]["start"]) == (201, 301)
+
+
+def test_sjf_never_uses_runtimes_of_jobs_still_running():
+    # j1 (user u) runs 0-1000. j2 (user v) and j3 (user u) wait for the one GPU.
+    # Nothing has finished when they arrive, so both get the same default
+    # estimate and arrival order decides: j2 first. If j1's runtime leaked
+    # (1000 < default 3600), j3 would wrongly go first.
+    jobs = [ujob("j1", "u", 0, 1, 1000), ujob("j2", "v", 1, 1, 10), ujob("j3", "u", 2, 1, 10)]
+    r = by_id(simulate(jobs, {"a": 1}, queue="sjf"))
+    assert (r["j2"]["start"], r["j3"]["start"]) == (1000, 1010)
+
+
+def test_random_placement_repeats_with_the_same_seed():
+    jobs = [job(f"j{i}", i, 1, 50) for i in range(30)]
+    machines = {f"m{i}": 2 for i in range(10)}
+    one = simulate(jobs, machines, fit="random", seed=7)
+    two = simulate(jobs, machines, fit="random", seed=7)
+    assert one == two
