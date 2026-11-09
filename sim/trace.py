@@ -27,6 +27,7 @@ COLUMNS = [
     "num_gpus",      # largest GPU count of any usable attempt
     "runtime_gpu",   # seconds: usable attempts' durations added up
     "runtime_span",  # seconds: first usable start to last usable end
+    "first_start",   # first usable start: the real cluster's wait is first_start - submit_time
 ]
 
 
@@ -67,6 +68,28 @@ def usable_attempts(raw_job):
     return usable
 
 
+def cpu_only_seconds(raw_job):
+    """Seconds this job ran on no GPU: attempts with valid times but 0 GPUs, added up.
+
+    These attempts are not replayed (the simulator only models GPUs);
+    we count them to report how much CPU-only work is left out.
+    """
+    total = 0.0
+    for attempt in raw_job["attempts"]:
+        start = parse_time(attempt["start_time"])
+        end = parse_time(attempt["end_time"])
+        if start is not None and end is not None and end >= start and count_gpus(attempt) == 0:
+            total += (end - start).total_seconds()
+    return total
+
+
+def has_valid_times(attempt):
+    """True if the attempt has a start and an end, and the end is not before the start."""
+    start = parse_time(attempt["start_time"])
+    end = parse_time(attempt["end_time"])
+    return start is not None and end is not None and end >= start
+
+
 def clean_job(raw_job):
     """Turn one raw job into a clean row.
 
@@ -78,6 +101,9 @@ def clean_job(raw_job):
 
     attempts = usable_attempts(raw_job)
     if not attempts:
+        if any(has_valid_times(a) for a in raw_job["attempts"]):
+            # Some attempt ran with valid times, but none of them used a GPU.
+            return None, "ran on no GPU"
         return None, "no usable attempt"
 
     starts = [start for start, _, _ in attempts]
@@ -96,32 +122,44 @@ def clean_job(raw_job):
         "num_gpus": num_gpus,
         "runtime_gpu": int(runtime_gpu),
         "runtime_span": int(runtime_span),
+        "first_start": min(starts).strftime(TIME_FORMAT),
     }
     return row, None
 
 
 def load_jobs(path):
-    """Read the raw job log. Return (rows, dropped).
+    """Read the raw job log. Return (rows, dropped, cpu_only).
 
     rows: clean jobs, sorted by submit time (the order they arrive).
     dropped: how many jobs were dropped, for each reason.
+    cpu_only: work that ran on no GPU, which the simulator leaves out:
+        jobs and hours for dropped "ran on no GPU" jobs, and for kept jobs
+        that also had some attempts on no GPU.
     """
     with open(path) as f:
         raw_jobs = json.load(f)
 
     rows = []
     dropped = Counter()
+    cpu_only = Counter()
     for raw_job in raw_jobs:
         row, reason = clean_job(raw_job)
+        seconds = cpu_only_seconds(raw_job)
         if row is None:
             dropped[reason] += 1
+            if reason == "ran on no GPU":
+                cpu_only["dropped jobs"] += 1
+                cpu_only["dropped jobs, hours"] += seconds / 3600
         else:
             rows.append(row)
+            if seconds > 0:
+                cpu_only["kept jobs with some attempts on no GPU"] += 1
+                cpu_only["kept jobs, hours on no GPU"] += seconds / 3600
 
     # The raw file is not in time order. The time format sorts correctly
     # as text; job_id breaks ties so the order is the same on every run.
     rows.sort(key=lambda row: (row["submit_time"], row["job_id"]))
-    return rows, dropped
+    return rows, dropped, cpu_only
 
 
 def write_csv(rows, path):
@@ -141,13 +179,17 @@ def main():
     parser.add_argument("output", help="where to write the clean CSV, e.g. data/jobs.csv")
     args = parser.parse_args()
 
-    rows, dropped = load_jobs(os.path.expanduser(args.job_log))
+    rows, dropped, cpu_only = load_jobs(os.path.expanduser(args.job_log))
     write_csv(rows, args.output)
 
     print(f"jobs in log: {len(rows) + sum(dropped.values())}")
     for reason, count in sorted(dropped.items()):
         print(f"dropped ({reason}): {count}")
     print(f"kept: {len(rows)}")
+    total_gpu_hours = sum(row["num_gpus"] * row["runtime_gpu"] for row in rows) / 3600
+    print(f"kept GPU-hours: {total_gpu_hours:,.0f}")
+    for name, value in cpu_only.items():
+        print(f"CPU-only work, {name}: {value:,.1f}" if "hours" in name else f"CPU-only work, {name}: {value:,}")
     print(f"written to: {args.output}")
 
 

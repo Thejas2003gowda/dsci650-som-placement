@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sim.trace import clean_job, parse_time
+from sim.trace import clean_job, cpu_only_seconds, parse_time
 
 
 def attempt(start, end, gpus_per_machine):
@@ -85,3 +85,27 @@ def test_attempt_ending_before_it_starts_is_not_used():
     row, reason = clean_job(job([attempt("2017-11-05 01:31:17", "2017-11-05 01:31:02", [1])]))
     assert row is None
     assert reason == "no usable attempt"
+
+
+def test_first_start_is_earliest_usable_start():
+    # The first attempt ran on no GPU, so the first usable start is 09:01.
+    row, _ = clean_job(job([
+        attempt("2017-10-01 09:00:00", "2017-10-01 09:00:30", []),
+        attempt("2017-10-01 09:01:00", "2017-10-01 09:11:00", [2]),
+    ]))
+    assert row["first_start"] == "2017-10-01 09:01:00"
+
+
+def test_job_that_ran_only_on_no_gpu_is_dropped_with_its_own_reason():
+    row, reason = clean_job(job([attempt("2017-10-01 09:00:00", "2017-10-01 10:00:00", [])]))
+    assert row is None
+    assert reason == "ran on no GPU"
+
+
+def test_cpu_only_seconds_counts_valid_attempts_without_gpus():
+    raw = job([
+        attempt("2017-10-01 09:00:00", "2017-10-01 09:00:30", []),    # 30 s on no GPU
+        attempt("2017-10-01 09:01:00", "None", []),                   # no end: not counted
+        attempt("2017-10-01 09:02:00", "2017-10-01 09:12:00", [2]),   # on GPUs: not counted
+    ])
+    assert cpu_only_seconds(raw) == 30
