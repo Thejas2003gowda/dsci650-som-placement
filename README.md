@@ -16,7 +16,8 @@ GPU utilization and coordination cost.
 ## Requirements
 
 - Python 3 (tested with 3.14.2)
-- Packages in `requirements.txt` (numpy, pandas, pytest)
+- Packages in `requirements.txt` (numpy, pandas, pytest, matplotlib, mpi4py)
+- Open MPI (tested with 5.0.11), needed by mpi4py
 
 ## Data
 
@@ -62,7 +63,41 @@ Run all commands from the repository root.
    python3 -m sim.simulator data/jobs.csv data/machines_max.csv data/results_fifo_max.csv
    ```
    Each prints median and p99 job completion time, mean wait, the share
-   of jobs that waited, and makespan.
+   of jobs that waited and makespan, first for all jobs, then for jobs
+   arriving in the busy weeks only (Sep 25 to Nov 19, 2017), with GPU
+   utilization. Options: `--locality` (a job that fits on one machine must
+   run on one machine); `--fit best_fit` (pack small jobs onto the fullest
+   machine that has room) or `--fit random --seed N` (Sparrow-style: probe 2
+   random machines), default `least_loaded`; `--queue sjf` (shortest
+   estimated runtime first, from the user's finished jobs), default `fifo`.
+7. Describe the workload (arrival rate, burstiness, job sizes, runtimes,
+   load on each cluster option, load by week, and the real cluster's wait):
+   ```bash
+   python3 -m scripts.workload data/jobs.csv data/machines_log.csv data/machines_list.csv data/machines_max.csv
+   ```
+8. Compare simulated waits with the real Philly cluster's waits, by job size:
+   ```bash
+   python3 -m scripts.compare_waits data/jobs.csv data/machines_log.csv
+   ```
+9. Draw the workload figures into `results/figures/`:
+   ```bash
+   python3 -m scripts.figures_workload data/jobs.csv data/machines_log.csv
+   ```
+10. Check the MPI install (4 processes, one Allgather):
+    ```bash
+    mpirun -n 4 python3 scripts/mpi_hello.py
+    ```
+11. Find the cluster size where simulated waits match the real cluster's
+    (writes `data/machines_log_<percent>.csv`):
+    ```bash
+    python3 -m scripts.calibrate_cluster data/jobs.csv data/machines_log.csv
+    ```
+12. Run every baseline scheduler (FIFO and SJF; least-loaded, best-fit and
+    random sampling with 10 seeds) on the real and calibrated clusters, in
+    parallel; writes `results/baselines.csv`:
+    ```bash
+    python3 -m scripts.run_baselines data/jobs.csv data/machines_log.csv data/machines_log_93.csv
+    ```
 
 ## Data decisions
 
@@ -92,3 +127,16 @@ Run all commands from the repository root.
 | `tests/test_cluster.py` | Tests for `sim/cluster.py` on tiny made-up clusters |
 | `sim/simulator.py` | Event-driven simulator: replays jobs with a strict FIFO queue and writes per-job results |
 | `tests/test_simulator.py` | Tests for `sim/simulator.py` on tiny made-up traces, checked by hand |
+| `sim/metrics.py` | JCT, wait by job size, GPU utilization, and the busy-weeks window, shared by all scripts |
+| `tests/test_metrics.py` | Tests for `sim/metrics.py`, checked by hand |
+| `scripts/workload.py` | Describes the workload: arrivals, burstiness, job sizes, runtimes, load by cluster option and by week, real waits |
+| `tests/test_workload.py` | Tests for `scripts/workload.py`, checked by hand |
+| `scripts/compare_waits.py` | Simulated vs real waits by job size, with and without the locality rule |
+| `scripts/figures_workload.py` | Draws the four workload figures |
+| `sim/estimator.py` | Runtime estimate for SJF: the user's mean runtime of jobs that already finished |
+| `tests/test_estimator.py` | Tests for `sim/estimator.py` |
+| `scripts/calibrate_cluster.py` | Shrinks the cluster step by step and compares simulated waits with real ones |
+| `scripts/run_baselines.py` | Runs all baseline schedulers in parallel and writes one row per run |
+| `tests/test_runners.py` | Tests for `scripts/run_baselines.py` on a tiny trace |
+| `scripts/mpi_hello.py` | MPI install check: each process prints its rank, then one Allgather |
+| `ai_planning/` | AI-drafted plans, with my decisions |
