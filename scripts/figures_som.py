@@ -124,11 +124,13 @@ def main():
     parser.add_argument("jobs", help="clean jobs, e.g. data/jobs.csv")
     parser.add_argument("machines", help="cluster, e.g. data/machines_log_93.csv")
     parser.add_argument("--out", default="results/figures", help="folder for the PNGs")
+    parser.add_argument("--workers", type=int, default=None,
+                        help="how many CPU cores to use (default: all). Fewer = slower and quieter, same results")
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
     configs = [(args.machines, q, s, seed) for q in QUEUES for s in SIZES for seed in (SEEDS if s > 1 else (0,))]
-    with Pool(initializer=load_worker, initargs=(args.jobs,)) as pool:
+    with Pool(processes=args.workers, initializer=load_worker, initargs=(args.jobs,)) as pool:
         rows = pool.map(run_size, configs, chunksize=1)
     csv_path = os.path.join(os.path.dirname(args.out.rstrip("/")) or ".", "som_size_sweep.csv")
     with open(csv_path, "w", newline="") as f:

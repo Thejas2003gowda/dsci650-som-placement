@@ -108,12 +108,15 @@ def main():
     parser.add_argument("jobs", help="clean jobs, e.g. data/jobs.csv")
     parser.add_argument("clusters", nargs="+", help="cluster files")
     parser.add_argument("--out", default=None, help="CSV to write (default results/agents_<experiment>.csv)")
+    parser.add_argument("--workers", type=int, default=None,
+                        help="how many CPU cores to use (default: all). Fewer = slower and quieter, same results")
     args = parser.parse_args()
     out = args.out or f"results/agents_{args.experiment}.csv"
 
     runs = configs(args.experiment, args.clusters)
-    print(f"{len(runs)} runs on {os.cpu_count()} cores (several minutes)", flush=True)
-    with Pool(initializer=load_worker, initargs=(args.jobs,)) as pool:
+    workers = args.workers or os.cpu_count()
+    print(f"{len(runs)} runs on {workers} cores (several minutes)", flush=True)
+    with Pool(processes=workers, initializer=load_worker, initargs=(args.jobs,)) as pool:
         slow_first = sorted(runs, key=lambda r: (-r[2], r[3]))   # many agents and short tau first
         rows = pool.map(run_one, slow_first, chunksize=1)
 
