@@ -1,9 +1,13 @@
-"""Run every baseline scheduler on one or more clusters and save one row per run.
+"""Run every single-agent scheduler on one or more clusters and save one row per run.
 
-Baselines (all with the locality rule, except the Update I model):
-  fifo / sjf  x  least_loaded / best_fit        (deterministic: one run each)
-  fifo / sjf  x  random sampling, seeds 0-9     (randomness: 10 runs each)
-  fifo + least_loaded without locality          (the Update I model)
+Schedulers (all with the locality rule, except the Update I model):
+  fifo / sjf     x  least_loaded, best_fit, size_rule   (deterministic: one run each)
+  fifo / sjf     x  random sampling, som 10 x 10         (seeds 0-9: 10 runs each)
+  fifo_backfill  x  best_fit, size_rule, som 10 x 10     (least_loaded and random are
+                                                          left out: very slow with
+                                                          backfill, and already far
+                                                          behind under fifo and sjf)
+  fifo + least_loaded without locality                   (the Update I model)
 
 Runs are independent, so they run in parallel, one per CPU core
 (multiprocessing). Nothing is shared between runs: each worker loads the
@@ -52,10 +56,15 @@ def configs(cluster_paths):
     for path in cluster_paths:
         runs.append((path, "fifo", "least_loaded", False, 0))
         for queue in ("fifo", "sjf"):
-            for fit in ("least_loaded", "best_fit"):
+            for fit in ("least_loaded", "best_fit", "size_rule"):
                 runs.append((path, queue, fit, True, 0))
-            for seed in SEEDS:
-                runs.append((path, queue, "random", True, seed))
+            for fit in ("random", "som"):
+                for seed in SEEDS:
+                    runs.append((path, queue, fit, True, seed))
+        for fit in ("best_fit", "size_rule"):
+            runs.append((path, "fifo_backfill", fit, True, 0))
+        for seed in SEEDS:
+            runs.append((path, "fifo_backfill", "som", True, seed))
     return runs
 
 
@@ -67,27 +76,17 @@ def run_one(config):
     results = simulate(JOBS, machines, locality=locality, fit=fit, queue=queue, seed=seed)
     seconds = time.perf_counter() - began
 
-    arrival, start, end, gpus = (np.array([r[k] for r in results]) for k in ("arrival", "start", "end", "num_gpus"))
-    busy = metrics.arrival_window(arrival, FIRST)
-    lo, hi = metrics.window_seconds(FIRST)
-    summary = metrics.summary(arrival, start, end, gpus, busy)
-    groups = {name: over10 for name, _, _, over10, _, _ in metrics.wait_by_size(start - arrival, gpus, busy)}
     capacity = sum(machines.values())
-    return {
-        "cluster": os.path.basename(path), "gpus": capacity, "queue": queue, "fit": fit,
-        "locality": locality, "seed": seed, "jobs": summary["jobs"],
-        "median_jct_min": summary["median JCT (min)"], "p99_jct_min": summary["p99 JCT (min)"],
-        "mean_wait_min": summary["mean wait (min)"], "waited_pct": summary["jobs that waited (%)"],
-        "over10_pct": groups["all"], "over10_1gpu_pct": groups["1 GPU"], "over10_2to4_pct": groups["2-4 GPUs"],
-        "over10_5to8_pct": groups["5-8 GPUs"], "over10_over8_pct": groups[">8 GPUs"],
-        "utilization_pct": metrics.gpu_utilization(start, end, gpus, capacity, lo, hi) * 100,
-        "seconds_to_run": seconds,
-    }
+    row = {"cluster": os.path.basename(path), "gpus": capacity, "queue": queue, "fit": fit,
+           "locality": locality, "seed": seed}
+    row.update(metrics.result_row(results, capacity, FIRST))
+    row["seconds_to_run"] = seconds
+    return row
 
 
 def print_summary(rows):
     """One line per scheduler and cluster; random sampling as median [25th-75th percentile] over seeds."""
-    print(f"{'cluster':<22}{'queue':<6}{'fit':<14}{'locality':<10}{'mean wait (min)':>30}{'> 10 min (%)':>24}{'util (%)':>24}")
+    print(f"{'cluster':<22}{'queue':<14}{'fit':<14}{'locality':<10}{'mean wait (min)':>30}{'> 10 min (%)':>24}{'util (%)':>24}")
     keys = sorted({(r["cluster"], r["queue"], r["fit"], r["locality"]) for r in rows})
     for key in keys:
         group = [r for r in rows if (r["cluster"], r["queue"], r["fit"], r["locality"]) == key]
@@ -100,7 +99,7 @@ def print_summary(rows):
             return f"{q2:,.1f} [{q1:,.1f}-{q3:,.1f}]"
 
         cluster, queue, fit, locality = key
-        print(f"{cluster:<22}{queue:<6}{fit:<14}{str(locality):<10}{cell('mean_wait_min'):>30}"
+        print(f"{cluster:<22}{queue:<14}{fit:<14}{str(locality):<10}{cell('mean_wait_min'):>30}"
               f"{cell('over10_pct'):>24}{cell('utilization_pct'):>24}")
 
 
@@ -112,9 +111,11 @@ def main():
     args = parser.parse_args()
 
     runs = configs(args.clusters)
-    print(f"{len(runs)} runs on {os.cpu_count()} cores")
+    print(f"{len(runs)} runs on {os.cpu_count()} cores (a few minutes)")
     with Pool(initializer=load_worker, initargs=(args.jobs,)) as pool:
-        rows = pool.map(run_one, runs)
+        # Longest runs first, so no core sits idle at the end; one at a time per worker.
+        slow_first = sorted(runs, key=lambda r: (r[1] != "fifo_backfill", r[2] != "som"))
+        rows = pool.map(run_one, slow_first, chunksize=1)
 
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", newline="") as f:

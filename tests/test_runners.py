@@ -6,9 +6,12 @@ from sim.machines import write_machines
 
 def test_every_baseline_is_in_the_run_list():
     runs = run_baselines.configs(["c.csv"])
-    assert len(runs) == 1 + 2 * (2 + 10)    # Update I model + 2 queues x (2 fits + 10 random seeds)
+    # Update I model + fifo/sjf x (3 one-run fits + 2 x 10 seeds) + backfill x (2 + 10 seeds)
+    assert len(runs) == 1 + 2 * (3 + 20) + (2 + 10)
+    assert len(set(runs)) == len(runs)
     assert ("c.csv", "fifo", "least_loaded", False, 0) in runs
     assert sorted(seed for _, q, fit, _, seed in runs if q == "sjf" and fit == "random") == list(range(10))
+    assert not [r for r in runs if r[1] == "fifo_backfill" and r[2] in ("least_loaded", "random")]
 
 
 def test_run_one_returns_a_full_row(tmp_path):
@@ -26,3 +29,14 @@ def test_run_one_returns_a_full_row(tmp_path):
     assert row["jobs"] == 2                  # both arrive in the busy weeks
     assert row["mean_wait_min"] == 4.5       # j2 waits from 09:01 to 09:10 = 9 min; mean of 0 and 9
     assert row["over10_pct"] == 0.0
+
+
+def test_agent_experiments_cover_every_design():
+    from scripts import run_agents
+    rq1 = run_agents.configs("rq1", ["c.csv"])
+    # 2 queues x 4 values of k x 4 designs x 3 seeds
+    assert len(rq1) == 2 * 4 * 4 * 3
+    assert {(r[4], r[5]) for r in rq1} == {("best_fit", "demand"), ("best_fit", "som"), ("som", "demand"), ("som", "som")}
+    rq2 = run_agents.configs("rq2", ["c.csv"])
+    assert len(rq2) == 5 * 2 * 3
+    assert {r[3] for r in rq2} == {10, 60, 300, 900, 3600}
