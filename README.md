@@ -126,6 +126,11 @@ Run all commands from the repository root.
     ```bash
     for k in 2 3 4 5 6 7 8; do mpirun -n $k python3 -m scripts.bench_exchange; done
     ```
+17. Draw the RQ1-RQ3 figures from the result files (a figure is skipped if
+    its file is missing):
+    ```bash
+    python3 -m scripts.figures_rq
+    ```
 
 ## Data decisions
 
@@ -175,5 +180,6 @@ Run all commands from the repository root.
 | `scripts/check_mpi_equals_local.py` | Correctness: MPI agents give the same schedule as one-process agents |
 | `scripts/run_agents.py` | Runs the RQ1 and RQ2 multi-agent experiments in parallel |
 | `scripts/bench_exchange.py` | RQ3: bytes and time of one map exchange by method, map size and number of agents |
+| `scripts/figures_rq.py` | Figures for RQ1 (agents vs central), RQ2 (time between exchanges) and RQ3 (exchange cost) |
 | `scripts/mpi_hello.py` | MPI install check: each process prints its rank, then one Allgather |
 | `ai_planning/` | AI-drafted plans, with my decisions |
