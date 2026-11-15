@@ -94,3 +94,20 @@ def summary(arrival, start, end, gpus, include):
         "mean wait (min)": float(wait.mean()),
         "jobs that waited (%)": float((wait > 0).mean() * 100),
     }
+
+
+def result_row(results, capacity, first_submit):
+    """The standard numbers for one run, over busy-week jobs (used by the experiment scripts)."""
+    arrival, start, end, gpus = (np.array([r[k] for r in results]) for k in ("arrival", "start", "end", "num_gpus"))
+    busy = arrival_window(arrival, first_submit)
+    lo, hi = window_seconds(first_submit)
+    head = summary(arrival, start, end, gpus, busy)
+    groups = {name: over10 for name, _, _, over10, _, _ in wait_by_size(start - arrival, gpus, busy)}
+    return {
+        "jobs": head["jobs"],
+        "median_jct_min": head["median JCT (min)"], "p99_jct_min": head["p99 JCT (min)"],
+        "mean_wait_min": head["mean wait (min)"], "waited_pct": head["jobs that waited (%)"],
+        "over10_pct": groups["all"], "over10_1gpu_pct": groups["1 GPU"], "over10_2to4_pct": groups["2-4 GPUs"],
+        "over10_5to8_pct": groups["5-8 GPUs"], "over10_over8_pct": groups[">8 GPUs"],
+        "utilization_pct": gpu_utilization(start, end, gpus, capacity, lo, hi) * 100,
+    }
