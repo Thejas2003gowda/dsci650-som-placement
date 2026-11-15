@@ -67,9 +67,13 @@ Run all commands from the repository root.
    arriving in the busy weeks only (Sep 25 to Nov 19, 2017), with GPU
    utilization. Options: `--locality` (a job that fits on one machine must
    run on one machine); `--fit best_fit` (pack small jobs onto the fullest
-   machine that has room) or `--fit random --seed N` (Sparrow-style: probe 2
-   random machines), default `least_loaded`; `--queue sjf` (shortest
-   estimated runtime first, from the user's finished jobs), default `fifo`.
+   machine that has room), `--fit random --seed N` (Sparrow-style: probe 2
+   random machines), `--fit som --seed N --som-size 10` (a self-organizing
+   map groups similar jobs and each map cell owns machines) or
+   `--fit size_rule` (the same with 4 fixed size groups), default
+   `least_loaded`; `--queue sjf` (shortest estimated runtime first, from the
+   user's finished jobs) or `--queue fifo_backfill` (later jobs that fit may
+   start when the front one doesn't), default `fifo`.
 7. Describe the workload (arrival rate, burstiness, job sizes, runtimes,
    load on each cluster option, load by week, and the real cluster's wait):
    ```bash
@@ -92,11 +96,35 @@ Run all commands from the repository root.
     ```bash
     python3 -m scripts.calibrate_cluster data/jobs.csv data/machines_log.csv
     ```
-12. Run every baseline scheduler (FIFO and SJF; least-loaded, best-fit and
-    random sampling with 10 seeds) on the real and calibrated clusters, in
-    parallel; writes `results/baselines.csv`:
+12. Run every single-agent scheduler (FIFO, SJF and FIFO with backfill;
+    least-loaded, best-fit, random sampling, SOM and the size rule, with 10
+    seeds where there is randomness) on the real and calibrated clusters,
+    in parallel (118 runs, a few minutes); writes `results/baselines.csv`:
     ```bash
     python3 -m scripts.run_baselines data/jobs.csv data/machines_log.csv data/machines_log_93.csv
+    ```
+13. Draw the SOM figures (what the trained map holds; wait vs map size) and
+    write `results/som_size_sweep.csv`:
+    ```bash
+    python3 -m scripts.figures_som data/jobs.csv data/machines_log_93.csv
+    ```
+14. Check that k agents as k MPI processes give exactly the same schedule as
+    the same agents in one process (prints "ALL IDENTICAL"), with the cost of
+    the exchange (bytes and milliseconds per exchange):
+    ```bash
+    mpirun -n 5 python3 -m scripts.check_mpi_equals_local data/jobs.csv data/machines_log_93.csv
+    ```
+15. Multi-agent experiments (one-process mode, in parallel): RQ1 varies the
+    number of agents, RQ2 the time between exchanges; writes
+    `results/agents_rq1.csv` and `results/agents_rq2.csv`:
+    ```bash
+    python3 -m scripts.run_agents rq1 data/jobs.csv data/machines_log.csv data/machines_log_93.csv
+    python3 -m scripts.run_agents rq2 data/jobs.csv data/machines_log_93.csv
+    ```
+16. Exchange cost benchmark (RQ3), once per number of agents; rows are added
+    to `results/bench_exchange.csv`:
+    ```bash
+    for k in 2 3 4 5 6 7 8; do mpirun -n $k python3 -m scripts.bench_exchange; done
     ```
 
 ## Data decisions
@@ -138,5 +166,14 @@ Run all commands from the repository root.
 | `scripts/calibrate_cluster.py` | Shrinks the cluster step by step and compares simulated waits with real ones |
 | `scripts/run_baselines.py` | Runs all baseline schedulers in parallel and writes one row per run |
 | `tests/test_runners.py` | Tests for `scripts/run_baselines.py` on a tiny trace |
+| `sim/som.py` | Self-organizing map: best-matching unit, update with shrinking rate and neighbourhood |
+| `sim/som_placement.py` | SOM placer (map cells own machines by demand) and the size-rule ablation |
+| `tests/test_som.py` | Tests for the SOM and the placers, checked by hand |
+| `scripts/figures_som.py` | Figures: what the trained map holds, and wait vs map size |
+| `sim/agents.py` | Multi-agent scheduling: agents, windows, the exchange, machine re-division; one-process and MPI modes |
+| `tests/test_agents.py` | Tests for `sim/agents.py`, including "one agent = the single scheduler" |
+| `scripts/check_mpi_equals_local.py` | Correctness: MPI agents give the same schedule as one-process agents |
+| `scripts/run_agents.py` | Runs the RQ1 and RQ2 multi-agent experiments in parallel |
+| `scripts/bench_exchange.py` | RQ3: bytes and time of one map exchange by method, map size and number of agents |
 | `scripts/mpi_hello.py` | MPI install check: each process prints its rank, then one Allgather |
 | `ai_planning/` | AI-drafted plans, with my decisions |

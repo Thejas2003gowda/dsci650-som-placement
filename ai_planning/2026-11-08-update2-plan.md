@@ -22,7 +22,7 @@ Defaults marked "default" can be changed by me at any time before the phase that
 | D4 | Scope | Full plan. If the single-agent SOM does not run end to end by **Nov 13 evening**, switch to the cut version (see Risks) | decided |
 | D5 | SOM input features | d = 3: log2(GPUs), log10(estimated runtime in s), log2(user's mean GPU count so far). Each scaled to [0, 1] with fixed bounds (no future data). Change from proposal: user and VC are not one-hot (one-hot users would make d about 340, so messages and BMU search would be about 100 times bigger); VC enters through which agent owns the job | default |
 | D6 | Map size | 10 x 10 for RQ1 and RQ2. RQ3 sizes: 5x5, 10x10, 20x20, 40x40 | default |
-| D7 | How cells own machines | Cells are ordered in a snake path over the grid (neighbouring cells stay next to each other). Machines are handed out along that path, in proportion to each cell's recent GPU-hour demand. Recomputed every exchange (single agent: every simulated hour). If the BMU's machines have no room, try the cells nearest on the grid | default |
+| D7 | How cells own machines | As built (changed from the first draft's "snake path"): cells ordered by their typical job's GPUs, then runtime; machines ordered by size; each cell gets machines in proportion to its recent demand (GPUs x estimated runtime, halved every hour), so cells of big jobs get big machines. Re-divided every simulated hour. A job takes the fullest machine with room among its cell's machines, then the nearest cells' on the grid | default |
 | D8 | Ablations ("what is the SOM doing") | (a) 1 x 1 map = no SOM, same agents; (b) hand-made rule: machines split by job-size group (1, 2-4, 5-8, >8 GPUs). The SOM must beat (b) to show it learns something a simple rule doesn't | default |
 | D9 | Exchange methods (RQ3) | Allgather of full maps (baseline), Allreduce (sum, then divide by k), Allgatherv of changed cells only | default |
 | D10 | Hypothesis for refined RQ3 | **I write it.** Shape: "Sending only changed cells cuts bytes per exchange by at least X% after the map settles, with median JCT within Y% of full-map exchange." | open: mine |
@@ -32,7 +32,10 @@ Defaults marked "default" can be changed by me at any time before the phase that
 | D14 | Machine ownership between agents | At an exchange, only fully idle machines can change owner | default |
 | D16 | Placement baselines | Least-loaded **and** best-fit (fullest machine that still has room). Added after Phase 1: with the locality rule, least-loaded spreads 1-GPU jobs over every machine, so 8-GPU jobs never find a free machine and strict FIFO stalls (busy-week mean wait 7.8 days). Best-fit gives 9.3% of jobs waiting. The SOM must beat best-fit, not only least-loaded | default |
 | D17 | Cluster for RQ1/RQ2 | Two settings: the real log cluster (2,336 GPUs; optimistic) and a calibrated cluster at 93% (2,172 GPUs, same machine mix), where FIFO + locality + best-fit makes 33.7% of busy-week jobs wait over 10 min, matching the real cluster's 32.1%. Replaces the 60/75/90% load levels, which would give queues of weeks | default |
-| D18 | Strict queue vs out-of-order starts | Open. Our strict queue makes fewer jobs wait than the real cluster, but much longer (p90 453 vs 93 min at 93%). Option: add a "backfill" queue (start a later job that fits when the front one doesn't). Decide before Phase 3 | open |
+| D18 | Strict queue vs out-of-order starts | Added `fifo_backfill` as an extra queue (later jobs among the first 64 may start when the front one doesn't fit); strict FIFO stays the default and the calibration (D17) uses strict FIFO. Taken by Claude as the recommended default when I did not answer; reversible | default |
+| D19 | The SOM's role (checkpoint, Nov 8) | Both, as a 2 x 2 (my choice: "try both"): inside each agent, best-fit or SOM cells; between agents, machines re-divided by one demand number or by the SOM summary (8-GPU machines first to agents whose map shows big jobs). The no-SOM design is best-fit + one number | decided |
+| D20 | Agent GPU budget (Phase 4) | Each agent's share of GPUs follows its current need: GPUs it uses + GPUs its waiting jobs ask for. The first version used recent arrivals (halved every hour), which ignored jobs still waiting; on the 93% cluster, SJF, k = 5, tau = 60 it gave 209 (one number) and 105 (SOM summary) min mean wait, against 166 and 88 with "need". Changed for all designs; both recorded here | decided |
+| D21 | Seeds for agent runs | 3 seeds per design for Update II (10 for the final paper). The seed sets the map's random start and each agent's starting machines. Checked on RQ2: designs without a SOM give the same result for every seed (same-size machines are interchangeable), so they have no spread to report. Option for the final paper: also jitter arrival times a little per seed, for every scheduler, to measure how sensitive results are | default |
 | D15 | Metrics | Median and p99 JCT, mean wait, % of jobs that waited, JCT and wait by size group, GPU utilization, makespan. All over busy-week jobs only. Exchange: bytes per agent per exchange, wall-clock ms per exchange (`MPI.Wtime`, exchange only) | default |
 
 ## Phases and tasks
@@ -66,21 +69,22 @@ Defaults marked "default" can be changed by me at any time before the phase that
 
 | Task | What | Files | Done when |
 |---|---|---|---|
-| 3.1 | SOM: features (D5), BMU search, update with decaying learning rate and neighbourhood | `sim/som.py`, tests | Tests: BMU on a known map; update moves the BMU most, neighbours less |
-| 3.2 | Cells own machines (D7); placement on the BMU's machines, then nearest cells | `sim/som_placement.py`, tests | Tiny cluster example worked by hand |
-| 3.3 | SOM scheduler in the simulator + ablations (D8) | `sim/simulator.py`, `scripts/run_baselines.py` | SOM, no-SOM, size-rule run on the full trace |
-| 3.4 | Map figure: each cell coloured by mean GPU count and mean runtime of its jobs | `scripts/figures_som.py` | PNG |
-| 3.5 | **Checkpoint Nov 13 evening:** SOM end to end? If not, switch to the cut version | none | Decision written in DESIGN.md |
+| 3.1 | SOM: features (D5), BMU search, update with decaying learning rate and neighbourhood | `sim/som.py`, tests | Tests: BMU on a known map; update moves the BMU most, neighbours less (done) |
+| 3.2 | Cells own machines (D7); placement on the BMU's machines, then nearest cells | `sim/som_placement.py`, tests | Tiny cluster example worked by hand (done) |
+| 3.3 | SOM scheduler in the simulator + ablations (D8) | `sim/simulator.py`, `scripts/run_baselines.py` | SOM, no-SOM (1 x 1 map = best-fit, tested), size-rule run on the full trace (done) |
+| 3.4 | Map figure + map-size sweep | `scripts/figures_som.py` | 2 PNGs (done) |
+| 3.5 | **Checkpoint:** SOM end to end? | none | Yes, on Nov 8: scope A stays. The SOM's role (D19) is open |
 | 3.6 | Code drill (15 min) | none | Me: BMU, update rule, cost m x n x d per job |
 
 ### Phase 4: multi-agent and MPI (Sat Nov 14 to Sun Nov 15)
 
 | Task | What | Files | Done when |
 |---|---|---|---|
-| 4.1 | Agents: VCs grouped into k agents (DESIGN.md decision 3); each with its own queue, SOM and machines; runs in windows of τ simulated seconds | `sim/agents.py`, tests | k = 1 gives the same result as the single-agent SOM |
-| 4.2 | Exchange step: test mode (one process, plain copy) and MPI mode (mpi4py), same code path; average maps; re-balance idle machines (D14) | `sim/exchange.py`, tests | Runs in both modes |
-| 4.3 | Correctness: MPI run = test mode, identical start and end for every job, k = 2 to 5, 3 seeds | `scripts/check_mpi_equals_local.py` | Script prints "identical" for every case |
-| 4.4 | Exchange benchmark (RQ3): 3 methods (D9) x map sizes x k = 2 to 8; 1 warm-up + 5 runs; bytes and ms per exchange | `scripts/bench_exchange.py` | `results/bench_exchange.csv` |
+| 4.1 | Agents: VCs grouped into k agents (DESIGN.md decision 3); each with its own queue, map and machines; runs in windows of τ simulated seconds | `sim/agents.py`, tests | k = 1 gives exactly the single-agent result, best-fit and SOM (done, test) |
+| 4.2 | Exchange step: one-process mode and MPI mode, same Agent code; average maps; re-divide idle machines (D14) | `sim/agents.py` (both modes in one file), tests | Runs in both modes (done) |
+| 4.3 | Correctness: MPI run = one-process run, identical start and end for every job | `scripts/check_mpi_equals_local.py` | Identical for k = 2, 3, 4, all 4 designs (done, on a job subset; full run on my Mac) |
+| 4.4 | Exchange benchmark (RQ3): 3 methods (D9) x map sizes x k = 2 to 8; 1 warm-up + 5 runs; bytes and ms per exchange | `scripts/bench_exchange.py` | Script works (k = 2 here); real numbers from my Mac |
+| 4.4b | Experiment runner for RQ1 (k = 2-5) and RQ2 (τ), 3 seeds | `scripts/run_agents.py` | RQ2 run here; RQ1 on my Mac |
 | 4.5 | Code drill (15 min) | none | Me: where agents wait (the exchange), what is sent, how big it is |
 
 ### Phase 5: experiments, figures, docs (Mon Nov 16)
@@ -125,6 +129,27 @@ Two kinds of time: simulated time (JCT, wait, from the trace's clock) and wall-c
 - Real wait (from `first_start`), busy weeks: 32.1% of jobs wait over 10 min, median 2.7 min, p90 93 min, similar across job sizes. Our full-size simulator with FIFO + locality + best-fit: 7.6%, median 0. The simulator is optimistic: it has no team quotas and no start-up delay. Added D17 (calibrated cluster).
 - Baselines, busy weeks, mean wait (min), real / 93% cluster: FIFO+best-fit 9.7 / 112.7; SJF+best-fit 2.2 / 13.7; FIFO+least-loaded 11,214 / 13,633; random sampling (median of 10 seeds) FIFO 7,503 / 11,816, SJF 1,091 / 1,678. Spreading placements (least-loaded, random) fragment machines and block multi-GPU jobs; best-fit is the baseline to beat.
 - CPU-only work left out: 72 dropped jobs (3.6 h) + 506 kept jobs' CPU-only attempts (80.5 h), about 84 h against 3,237,307 GPU-hours (0.003%).
+
+## Changes after Phase 3 (Nov 8)
+
+- The SOM runs end to end (checkpoint met). A 1 x 1 map reproduces best-fit job for job (test), so any difference comes from the learned groups.
+- Single agent, busy weeks, mean wait in minutes (SOM: median of 10 seeds), full / 93% cluster: FIFO best-fit 9.7 / 112.7, size rule 8.7 / 117.9, SOM 20.2 / 163.1; SJF best-fit 2.2 / 13.7, size rule 2.3 / 13.3, SOM 3.4 / 20.9; FIFO + backfill best-fit 1.7 / 9.7, size rule 1.7 / 9.5, SOM 1.9 / 12.4. The SOM placement loses to best-fit everywhere; 5-8 GPU jobs suffer most.
+- Map size (93% cluster, median of 3 seeds), FIFO mean wait: 1 x 1 = 112.7, 2 x 2 = 124.1, 3 x 3 = 128.2, 5 x 5 = 152.8, 10 x 10 = 165.1 min; SJF 13.7 to 21.0. More cells = smaller machine groups = less room to pack.
+- What the map learned (figure 5): one corner holds multi-GPU long jobs, most of the map holds 1-GPU jobs split by runtime. It does group similar jobs; the grouping just does not pay off in placement here.
+- H1 (median JCT within 15% of the best centralized baseline) passes for the single-agent SOM with SJF (+0.4% full, +1.5% at 93%) even though mean wait and 5-8 GPU jobs are clearly worse. Median JCT mostly measures small short jobs, so H1 alone would hide this; report wait by size group next to it.
+- Backfill (D18) cuts waiting a lot: 93% cluster, best-fit mean wait 112.7 (strict FIFO) to 9.7 min.
+- Exploratory, not adopted: a "pack partly used machines first" variant made the SOM worse (FIFO 93%: 246.7 min).
+
+## Changes after Phase 4 (Nov 8, first results)
+
+- One agent reproduces the single scheduler exactly; MPI agents reproduce one-process agents exactly (k = 2, 3, 4; all 4 designs).
+- 5 agents, 93% cluster, tau = 60 s, "need" budget (D20): every agent design is far behind one central scheduler (central SJF + best-fit: 13.7 min mean wait; best agent design: about 88 min). Reason: each agent sees only its own machines, and a machine moves only when fully idle.
+- The SOM summary helps the agents: SJF, best-fit inside: 166 (one number) vs 88 min (SOM summary); FIFO: 294 vs 228. SOM cells inside an agent stay worse than best-fit inside, as in Phase 3.
+- H1 fails at k = 5 on the 93% cluster: best agent median JCT about 40 min vs 27.7 central (+45%). RQ1 on the full cluster and k = 2-4 is still to run.
+- Summary size per exchange, from one other agent: 3,280 B with a 10 x 10 map (300 weights + 100 demands + 10 numbers), 88 B with one number. It depends on the map, not on the number of machines (test).
+
+- RQ2 (93% cluster, k = 5, SJF, best-fit inside, 3 seeds), mean wait in minutes, median [min-max]: SOM summary tau = 10: 98.0 [81.8-106.3], 60: 88.0 [81.4-97.4], 300: 89.6 [79.4-90.4], 900: 88.0 [81.2-102.8], 3600: 102.3 [97.6-114.8]. One number: 107.3, 188.9, 124.9, 104.1, 110.3 (no spread, see D21). The SOM summary beats one number at every tau. Staleness barely matters up to 15 min; the seed spread is bigger than the tau effect until 1 hour. The one-number design jumps with no pattern, so a single run of it is fragile.
+- Exchange size with k = 5: 13.1 KB per agent per exchange (SOM summary, 10 x 10) vs 0.35 KB (one number).
 
 ## Risks and backup
 
