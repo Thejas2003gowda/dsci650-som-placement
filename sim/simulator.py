@@ -5,16 +5,25 @@ The simulator jumps from one of these events to the next instead of
 ticking every second.
 
 Queue order:
-  fifo  first come, first served
-  sjf   shortest estimated runtime first (sim/estimator.py: the user's mean
-        runtime of jobs that already finished); estimated once, at arrival
-Both are strict: jobs start from the front of the queue until one doesn't fit.
+  fifo           first come, first served
+  sjf            shortest estimated runtime first (sim/estimator.py: the user's
+                 mean runtime of jobs that already finished); estimated once, at arrival
+  fifo_backfill  first come, first served, but when the front job doesn't fit,
+                 later jobs among the first BACKFILL_WINDOW that do fit may start
+fifo and sjf are strict: jobs start from the front of the queue until one doesn't fit.
+
+Placement (fit): least_loaded, best_fit, random (sim/cluster.py), or
+  som        a self-organizing map groups similar jobs; each map cell owns
+             machines; a job goes to its cell's machines first (sim/som_placement.py)
+  size_rule  the same machinery with 4 fixed groups by job size instead of a
+             learned map (the ablation for "what is the SOM doing")
 
 Run from the repository root:
     python3 -m sim.simulator data/jobs.csv data/machines_log.csv data/results_fifo_log.csv
 Options: --locality (jobs that fit on one machine must run on one machine)
-         --fit best_fit | random (default least_loaded; see sim/cluster.py)
-         --queue sjf (default fifo)   --seed N (for --fit random)
+         --fit best_fit | random | som | size_rule (default least_loaded)
+         --queue sjf | fifo_backfill (default fifo)
+         --seed N (for --fit random and som)   --som-size N (map is N x N, default 10)
 """
 
 import argparse
@@ -22,6 +31,7 @@ import csv
 import heapq
 from collections import deque
 from datetime import datetime
+from itertools import islice
 
 import numpy as np
 
@@ -29,6 +39,7 @@ from sim import metrics
 from sim.cluster import FITS, Cluster
 from sim.estimator import RuntimeEstimator
 from sim.machines import load_machines
+from sim.som_placement import SizeRulePlacer, SomPlacer
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -38,7 +49,10 @@ FINISH = 0
 ARRIVE = 1
 
 RESULT_COLUMNS = ["job_id", "num_gpus", "arrival", "start", "end", "wait", "jct"]
-QUEUES = ("fifo", "sjf")
+QUEUES = ("fifo", "sjf", "fifo_backfill")
+PLACERS = ("som", "size_rule")
+ALL_FITS = FITS + PLACERS
+BACKFILL_WINDOW = 64   # how far down the queue backfill looks; bounds the cost per event
 
 
 def load_jobs_csv(path):
@@ -76,16 +90,17 @@ class JobQueue:
     def __init__(self, kind, jobs, estimator):
         assert kind in QUEUES, f"queue must be one of {QUEUES}"
         self.kind = kind
+        self.is_fifo = kind != "sjf"
         self.jobs = jobs
         self.estimator = estimator
         self.fifo = deque()
         self.heap = []   # SJF: (estimated runtime, arrival, index), smallest first
 
     def __len__(self):
-        return len(self.fifo) if self.kind == "fifo" else len(self.heap)
+        return len(self.fifo) if self.is_fifo else len(self.heap)
 
     def push(self, i):
-        if self.kind == "fifo":
+        if self.is_fifo:
             self.fifo.append(i)
         else:
             job = self.jobs[i]
@@ -94,22 +109,50 @@ class JobQueue:
             heapq.heappush(self.heap, (guess, job["arrival"], i))
 
     def front(self):
-        return self.fifo[0] if self.kind == "fifo" else self.heap[0][2]
+        return self.fifo[0] if self.is_fifo else self.heap[0][2]
 
     def pop(self):
-        return self.fifo.popleft() if self.kind == "fifo" else heapq.heappop(self.heap)[2]
+        return self.fifo.popleft() if self.is_fifo else heapq.heappop(self.heap)[2]
+
+    def window(self, size):
+        """The first `size` waiting jobs, in order (fifo_backfill only)."""
+        return list(islice(self.fifo, size))
+
+    def remove(self, i):
+        """Take job i out of the queue wherever it is (fifo_backfill only)."""
+        self.fifo.remove(i)
 
 
-def simulate(jobs, machines, locality=False, fit="least_loaded", queue="fifo", seed=0):
-    """Replay jobs on the cluster with one strict queue.
+def make_placer(fit, machines, seed, som_size):
+    """The placer for fit="som" or "size_rule"; None for the cluster's own fits."""
+    if fit == "som":
+        return SomPlacer(machines, rows=som_size, cols=som_size, seed=seed)
+    if fit == "size_rule":
+        return SizeRulePlacer(machines)
+    return None
 
-    jobs: list of dicts with job_id, arrival, num_gpus, runtime (and user for sjf).
+
+def simulate(jobs, machines, locality=False, fit="least_loaded", queue="fifo", seed=0,
+             som_size=10, placer=None):
+    """Replay jobs on the cluster with one queue.
+
+    jobs: list of dicts with job_id, arrival, num_gpus, runtime (and user for sjf, som).
     machines: {machine: GPU count}.
-    locality, fit, seed: how the cluster places a job (see sim/cluster.py).
-    queue: "fifo" or "sjf".
+    locality, fit, seed: how the cluster places a job (see sim/cluster.py and above).
+    queue: "fifo", "sjf" or "fifo_backfill".
+    som_size: the SOM is som_size x som_size cells (fit="som").
+    placer: optional, a ready-made placer (lets a script inspect the map afterwards).
     Returns one result per job: arrival, start, end, wait and jct (seconds).
     """
-    cluster = Cluster(machines, locality=locality, fit=fit, seed=seed)
+    assert fit in ALL_FITS, f"fit must be one of {ALL_FITS}"
+    if placer is None:
+        placer = make_placer(fit, machines, seed, som_size)
+    if placer is not None:
+        # Map placement always keeps small jobs on one machine and packs (best-fit)
+        # inside each preferred group of machines.
+        cluster = Cluster(machines, locality=True, fit="best_fit", seed=seed)
+    else:
+        cluster = Cluster(machines, locality=locality, fit=fit, seed=seed)
     estimator = RuntimeEstimator()
     cluster_size = sum(machines.values())
     for job in jobs:
@@ -127,26 +170,46 @@ def simulate(jobs, machines, locality=False, fit="least_loaded", queue="fifo", s
     start = [None] * len(jobs)
     end = [None] * len(jobs)
 
+    def try_start(j, now):
+        """Start job j now if the cluster can place it. Returns True if it started."""
+        prefer = placer.preference(j) if placer is not None else None
+        placement = cluster.place(jobs[j]["num_gpus"], prefer=prefer)
+        if placement is None:
+            return False
+        assert start[j] is None, f"job {j} started twice"
+        running[j] = placement
+        start[j] = now
+        heapq.heappush(events, (now + jobs[j]["runtime"], FINISH, j))
+        return True
+
     while events:
         now, kind, i = heapq.heappop(events)
+        if placer is not None:
+            placer.maybe_rebalance(now)
         if kind == FINISH:
             cluster.release(running.pop(i))
             assert end[i] is None, f"job {i} finished twice"
             end[i] = now
             estimator.observe(jobs[i].get("user"), jobs[i]["runtime"])
         else:
+            if placer is not None:
+                placer.on_arrival(i, jobs[i], estimator)
             waiting.push(i)
 
-        # Strict queue: start jobs from the front until one doesn't fit.
-        while waiting:
-            placement = cluster.place(jobs[waiting.front()]["num_gpus"])
-            if placement is None:
-                break
-            j = waiting.pop()
-            assert start[j] is None, f"job {j} started twice"
-            running[j] = placement
-            start[j] = now
-            heapq.heappush(events, (now + jobs[j]["runtime"], FINISH, j))
+        if queue != "fifo_backfill":
+            # Strict queue: start jobs from the front until one doesn't fit.
+            while waiting and try_start(waiting.front(), now):
+                waiting.pop()
+        else:
+            # Backfill: try the first BACKFILL_WINDOW jobs in order, start every
+            # one that fits; repeat while jobs keep starting (new ones enter the window).
+            progress = True
+            while progress and waiting:
+                progress = False
+                for j in waiting.window(BACKFILL_WINDOW):
+                    if try_start(j, now):
+                        waiting.remove(j)
+                        progress = True
 
     # Safety check: every job started once and finished once.
     assert all(t is not None for t in start) and all(t is not None for t in end), "a job never ran"
@@ -192,14 +255,15 @@ def main():
     parser.add_argument("machines", help="cluster option, e.g. data/machines_log.csv")
     parser.add_argument("output", help="where to write per-job results")
     parser.add_argument("--locality", action="store_true", help="jobs that fit on one machine must run on one")
-    parser.add_argument("--fit", choices=FITS, default="least_loaded", help="which machine a one-machine job gets")
+    parser.add_argument("--fit", choices=ALL_FITS, default="least_loaded", help="how jobs are placed")
     parser.add_argument("--queue", choices=QUEUES, default="fifo", help="queue order")
-    parser.add_argument("--seed", type=int, default=0, help="random seed (used by --fit random)")
+    parser.add_argument("--seed", type=int, default=0, help="random seed (--fit random, som)")
+    parser.add_argument("--som-size", type=int, default=10, help="SOM is N x N cells")
     args = parser.parse_args()
 
     machines = load_machines(args.machines)
     results = simulate(load_jobs_csv(args.jobs), machines, locality=args.locality, fit=args.fit,
-                       queue=args.queue, seed=args.seed)
+                       queue=args.queue, seed=args.seed, som_size=args.som_size)
     write_results(results, args.output)
     print("== All jobs")
     for name, value in summarize(results).items():

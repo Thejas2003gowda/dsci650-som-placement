@@ -108,3 +108,27 @@ def test_random_placement_repeats_with_the_same_seed():
     one = simulate(jobs, machines, fit="random", seed=7)
     two = simulate(jobs, machines, fit="random", seed=7)
     assert one == two
+
+
+def test_backfill_starts_a_later_job_that_fits():
+    # a has 4 GPUs. j1 uses 3 until t=10. j2 needs 4 (must wait); j3 needs 1 and fits now.
+    jobs = [job("j1", 0, 3, 10), job("j2", 1, 4, 10), job("j3", 2, 1, 5)]
+    strict = by_id(simulate(jobs, {"a": 4}, queue="fifo"))
+    back = by_id(simulate(jobs, {"a": 4}, queue="fifo_backfill"))
+    assert strict["j3"]["start"] == 20      # waits behind j2
+    assert back["j3"]["start"] == 2         # jumps ahead into the free GPU
+    assert back["j2"]["start"] == 10
+
+
+def test_one_cell_som_is_exactly_best_fit():
+    # With a single cell, every machine is in the one preferred group, so the
+    # SOM placer must reproduce plain best-fit job for job.
+    rng = __import__("numpy").random.default_rng(1)
+    jobs = [ujob(f"j{i}", f"u{i % 7}", int(t), int(g), int(r))
+            for i, (t, g, r) in enumerate(zip(sorted(rng.integers(0, 5000, 300)),
+                                              rng.choice([1, 1, 1, 2, 4, 8], 300),
+                                              rng.integers(10, 2000, 300)))]
+    machines = {f"m{i}": size for i, size in enumerate([2, 4, 8, 8, 8, 8])}
+    plain = simulate(jobs, machines, locality=True, fit="best_fit")
+    som = simulate(jobs, machines, fit="som", som_size=1)
+    assert plain == som

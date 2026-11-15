@@ -28,17 +28,22 @@ PROBES = 2
 
 
 class Cluster:
-    def __init__(self, machines, locality=False, fit="least_loaded", seed=0):
+    def __init__(self, machines, locality=False, fit="least_loaded", seed=0, one_machine_up_to=None):
         """machines: {machine: GPU count}. Every GPU starts free.
 
         seed: only used by fit="random", so the same seed gives the same run.
+        one_machine_up_to: with locality, jobs up to this many GPUs must run on
+            one machine. Default: the largest machine here. An agent that owns
+            only part of the cluster passes the whole cluster's largest machine,
+            so the rule is the same for everyone.
         """
         assert fit in FITS, f"fit must be one of {FITS}"
         self.capacity = dict(machines)
         self.free = dict(machines)
         self.locality = locality or fit == "random"
         self.fit = fit
-        self.largest = max(machines.values())
+        self.largest = max(machines.values(), default=0)
+        self.one_machine_up_to = one_machine_up_to if one_machine_up_to is not None else self.largest
         self.names = sorted(machines)   # fixed order, so random picks repeat exactly
         self.rng = np.random.default_rng(seed)
 
@@ -46,16 +51,23 @@ class Cluster:
         """Free GPUs in the whole cluster."""
         return sum(self.free.values())
 
-    def place(self, num_gpus):
+    def place(self, num_gpus, prefer=None):
         """Find GPUs for a job.
 
+        prefer: optional list of machine groups to try in order (from a SOM
+            placer). The job goes to the fullest machine that has room in the
+            first group that has one (best-fit inside each group). The groups
+            together must cover every machine.
         Returns {machine: GPUs taken}, or None if the job can't start now.
         Nothing changes when it returns None.
         """
         if num_gpus > self.total_free():
             return None
-        if self.locality and num_gpus <= self.largest:
-            placement = self._one_machine(num_gpus)
+        if self.locality and num_gpus <= self.one_machine_up_to:
+            if prefer is not None:
+                placement = self._preferred(num_gpus, prefer)
+            else:
+                placement = self._one_machine(num_gpus)
         else:
             placement = self._split(num_gpus)
         if placement is None:
@@ -84,6 +96,14 @@ class Cluster:
             machine = min(candidates, key=lambda m: (self.free[m], m))
         return {machine: num_gpus}
 
+    def _preferred(self, num_gpus, groups):
+        """Best-fit inside the first group that has a machine with room; None if none has."""
+        for group in groups:
+            candidates = [m for m in group if self.free[m] >= num_gpus]
+            if candidates:
+                return {min(candidates, key=lambda m: (self.free[m], m)): num_gpus}
+        return None
+
     def _split(self, num_gpus):
         """Machines with the most free GPUs first, until the job has enough.
 
@@ -101,6 +121,26 @@ class Cluster:
             placement[machine] = take
             needed -= take
         return placement
+
+    def add_machine(self, machine, gpus):
+        """A machine joins this cluster with all its GPUs free (multi-agent re-balancing)."""
+        assert machine not in self.capacity, f"{machine} is already here"
+        self.capacity[machine] = gpus
+        self.free[machine] = gpus
+        self.largest = max(self.capacity.values())
+        self.names = sorted(self.capacity)
+
+    def remove_machine(self, machine):
+        """A fully idle machine leaves this cluster (multi-agent re-balancing)."""
+        assert self.free[machine] == self.capacity[machine], f"{machine} is still running jobs"
+        del self.capacity[machine]
+        del self.free[machine]
+        self.largest = max(self.capacity.values(), default=0)
+        self.names = sorted(self.capacity)
+
+    def idle_machines(self):
+        """Machines with every GPU free, sorted by name."""
+        return sorted(m for m in self.capacity if self.free[m] == self.capacity[m])
 
     def release(self, placement):
         """Give back the GPUs of a job that finished."""
