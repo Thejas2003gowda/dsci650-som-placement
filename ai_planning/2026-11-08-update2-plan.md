@@ -35,7 +35,7 @@ Defaults marked "default" can be changed by me at any time before the phase that
 | D18 | Strict queue vs out-of-order starts | Added `fifo_backfill` as an extra queue (later jobs among the first 64 may start when the front one doesn't fit); strict FIFO stays the default and the calibration (D17) uses strict FIFO. Taken by Claude as the recommended default when I did not answer; reversible | default |
 | D19 | The SOM's role (checkpoint, Nov 8) | Both, as a 2 x 2 (my choice: "try both"): inside each agent, best-fit or SOM cells; between agents, machines re-divided by one demand number or by the SOM summary (8-GPU machines first to agents whose map shows big jobs). The no-SOM design is best-fit + one number | decided |
 | D20 | Agent GPU budget (Phase 4) | Each agent's share of GPUs follows its current need: GPUs it uses + GPUs its waiting jobs ask for. The first version used recent arrivals (halved every hour), which ignored jobs still waiting; on the 93% cluster, SJF, k = 5, tau = 60 it gave 209 (one number) and 105 (SOM summary) min mean wait, against 166 and 88 with "need". Changed for all designs; both recorded here | decided |
-| D21 | Seeds for agent runs | 3 seeds per design for Update II (10 for the final paper). The seed sets the map's random start and each agent's starting machines. Checked on RQ2: designs without a SOM give the same result for every seed (same-size machines are interchangeable), so they have no spread to report. Option for the final paper: also jitter arrival times a little per seed, for every scheduler, to measure how sensitive results are | default |
+| D21 | Seeds for agent runs | 3 seeds per design for Update II (10 for the final paper). The seed sets the map's random start and each agent's starting machines. Checked on RQ2: designs without a SOM give the same result for almost every seed (same-size machines are interchangeable); of 15 one-number runs, only seed 2 at tau = 300 (+6%) and tau = 900 (+0.1%) differed, so they have almost no spread to report. Option for the final paper: also jitter arrival times a little per seed, for every scheduler, to measure how sensitive results are | default |
 | D15 | Metrics | Median and p99 JCT, mean wait, % of jobs that waited, JCT and wait by size group, GPU utilization, makespan. All over busy-week jobs only. Exchange: bytes per agent per exchange, wall-clock ms per exchange (`MPI.Wtime`, exchange only) | default |
 
 ## Phases and tasks
@@ -148,8 +148,31 @@ Two kinds of time: simulated time (JCT, wait, from the trace's clock) and wall-c
 - H1 fails at k = 5 on the 93% cluster: best agent median JCT about 40 min vs 27.7 central (+45%). RQ1 on the full cluster and k = 2-4 is still to run.
 - Summary size per exchange, from one other agent: 3,280 B with a 10 x 10 map (300 weights + 100 demands + 10 numbers), 88 B with one number. It depends on the map, not on the number of machines (test).
 
-- RQ2 (93% cluster, k = 5, SJF, best-fit inside, 3 seeds), mean wait in minutes, median [min-max]: SOM summary tau = 10: 98.0 [81.8-106.3], 60: 88.0 [81.4-97.4], 300: 89.6 [79.4-90.4], 900: 88.0 [81.2-102.8], 3600: 102.3 [97.6-114.8]. One number: 107.3, 188.9, 124.9, 104.1, 110.3 (no spread, see D21). The SOM summary beats one number at every tau. Staleness barely matters up to 15 min; the seed spread is bigger than the tau effect until 1 hour. The one-number design jumps with no pattern, so a single run of it is fragile.
+- RQ2 (93% cluster, k = 5, SJF, best-fit inside, 3 seeds), mean wait in minutes, median [min-max]: SOM summary tau = 10: 98.0 [81.8-106.3], 60: 88.0 [81.4-97.4], 300: 89.6 [79.4-90.4], 900: 88.0 [81.2-102.8], 3600: 102.3 [97.6-114.8]. One number: 107.3, 188.9, 124.9 [124.9-132.4], 104.1 [104.1-104.2], 110.3 (almost no spread, see D21). The SOM summary beats one number at every tau. Staleness barely matters up to 15 min; the seed spread is bigger than the tau effect until 1 hour. The one-number design jumps with no pattern, so a single run of it is fragile.
 - Exchange size with k = 5: 13.1 KB per agent per exchange (SOM summary, 10 x 10) vs 0.35 KB (one number).
+
+## Results from my Mac (Nov 15): RQ1 and RQ3
+
+RQ1 (k = 2-5, tau = 60 s, 3 seeds; best-fit inside each agent). Median JCT vs the best central scheduler (SJF + best-fit), SOM summary / one number:
+- Full cluster, SJF: k = 2: +5% / +5%; k = 3: +8% / +7%; k = 4: +13% / +12%; k = 5: +16% / +26%.
+- 93% cluster, SJF: k = 2: +14% / +16%; k = 3: +21% / +21%; k = 4: +34% / +33%; k = 5: +43% / +55%.
+- H1 (within 15%, up to 5 agents): holds on the full cluster up to 4 agents; fails at 5 agents and on the busier 93% cluster from 3 agents. The gap grows with the number of agents and with load.
+- Mean wait shows a bigger gap than median JCT (full cluster, SJF, k = 4: 16.6 min with SOM summary vs 2.2 min central), and 5-8 GPU jobs suffer most.
+- SOM summary vs one number (mean wait): with 4-5 agents the SOM summary is better in 7 of 8 cases, by 28-53%; worse in 1 (full cluster, FIFO, k = 4: +16%). With 2 agents it is equal or worse in 3 of 4. Correction: the Nov 8 claim that it "halves" the wait holds only for the best case (93%, SJF, k = 5: 88 vs 189 min).
+- SOM cells inside an agent are worse than best-fit inside in nearly every case.
+
+RQ3 (exchange benchmark, Apple M5, Open MPI 5.0.11; median of 5 runs x 200 exchanges; spread at most 10%):
+- Bytes each agent receives per exchange, 10 x 10 map: Allgather 2.4 KB x (k - 1), so 16.8 KB at k = 8; Allreduce 2.4 KB at every k; changed cells at 5%: 0.2-1.1 KB.
+- Time per exchange, 10 x 10 map: 0.002-0.015 ms; 40 x 40 map: up to 0.066 ms (Allgather, k = 7). Times jump at k = 5, when processes no longer fit on the 4 fast cores.
+- Measured in the RQ1 runs: about 4.8% of map cells change between exchanges at tau = 60 s (range 4.6-5.1%), so sending only changed cells would cut map bytes by about 94%.
+- Over the whole trace (k = 5, about 68,000 exchanges) the exchange takes under 1 s of compute in total; bytes are tiny next to a network's bandwidth. On a laptop, the cost that matters is agents waiting for each other at the exchange, not the data.
+- Not measured yet: how much placement quality "changed cells only" would cost (the agents always send full maps). The refined RQ3 has no hypothesis set before these numbers (D10).
+
+## Status Dec 7
+
+- Update II was cancelled; the final paper and presentation are due Dec 14.
+- The professor's answer on next directions (A: size histogram vs SOM summary, B: agents passing jobs or idle GPUs, C: perfect-runtime upper bound, D: Helios trace with team quotas): "try all of them and see where they go". Plan: A before Dec 14 if time allows; the rest are future work in the paper and the capstone over winter.
+- Dec 7: AI_USAGE.md and DESIGN.md brought up to date (AI-drafted, checked by me).
 
 ## Risks and backup
 
