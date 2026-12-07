@@ -13,6 +13,25 @@ with centralized baselines (FIFO, shortest-job-first, least-loaded) and
 Sparrow-style random sampling. Metrics: job completion time, makespan,
 GPU utilization and coordination cost.
 
+## Results so far (December 2026; may change after the final presentation)
+
+All numbers are for the busiest weeks of the trace (Sep 25 to Nov 19, 2017; 88,978 jobs).
+"7% smaller" is a 2,172-GPU cluster, sized so its waits match the real cluster's.
+
+| | Full-size cluster (2,336 GPUs) | 7% smaller cluster |
+|---|---|---|
+| Best central scheduler (shortest job first + best-fit): mean wait | 2.2 min | 13.7 min |
+| First in, first out + best-fit: mean wait | 9.7 min | 112.7 min |
+| 4 agents sharing SOM summaries: median job completion time vs central | +13% | +31% |
+| 4 agents sharing SOM summaries: mean wait | 19.6 min | 80.3 min |
+
+- A SOM placer on its own did not beat best-fit (first in, first out: 112.7 min mean wait with a 1x1 map, up to 160.8 min with 10x10).
+- With 4 to 5 agents, sharing the SOM summary instead of one demand number cut mean wait in 7 of 8 runs, by 26 to 53%.
+- `scripts/check_mpi_equals_local.py` with 5 MPI processes gives exactly the same schedule as one process in all four setups.
+- Exchange benchmark (10x10 map, one laptop): with Allgather the bytes grow with the number of agents. Sending only the changed cells (5% changed) cuts bytes by 93% but is slower, because it needs two MPI calls instead of one.
+
+Result files are written to `results/` (not committed); steps 12 to 17 below recreate them.
+
 ## Requirements
 
 - Python 3 (tested with 3.14.2)
