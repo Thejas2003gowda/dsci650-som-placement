@@ -13,12 +13,11 @@
 - **Who decided what:** the design decisions are recorded in the plan. D19 (test both roles of the SOM) is mine. Claude took four decisions when I had not answered, and recorded them with reasons: D17 (calibrated 93% cluster), D18 (backfill as an extra queue), D20 (agent GPU budget from current need), D21 (3 seeds). D20 was changed after seeing first results; both versions are reported in the plan. One exploratory variant ("pack partly used machines first") was tried and not adopted; it is also recorded there.
 - **Commit labels:** three commits on Nov 15 ("README steps 13-16; plan with Phase 3-4 results", "Add --workers option to limit CPU cores", "Add RQ1-RQ3 figures script; README step 17") have no AI label. Their content is AI-written or AI-drafted, as listed below.
 
-
 ## What was AI-generated
 
 | Part | Mostly AI? |
 |---|---|
-| README.md | Skeleton: mine. "Data decisions" and cluster sections: AI-drafted from my decisions |
+| README.md | Skeleton: mine. Everything else (data decisions, run steps, results summary): AI-drafted from my decisions |
 | AI_USAGE.md | This version: AI-drafted from the commit history and the plan; checked and corrected by me |
 | DESIGN.md | Yes, written from my decisions (Oct 25 version and the Dec changes) |
 | ai_planning/2026-11-08-update2-plan.md | Yes: AI-drafted plan from my decisions, with Claude's analysis of each phase's results |
@@ -30,7 +29,7 @@
 | Figures in results/figures | Drawn by the AI-written scripts above; run by me on my Mac |
 | Analysis of results (numbers in the plan) | AI, from my result files; I re-ran every experiment on my Mac |
 | Update I slides | Layout and wording by AI; content from my decisions |
-| Final slides and final paper | |
+| Final slides and final paper | Not made yet |
 
 ## How I checked it
 
@@ -41,7 +40,7 @@
 | sim/machines.py | Tests pass; GPU totals (2,490 / 2,336 / 3,918) match the earlier data check |
 | sim/cluster.py, sim/simulator.py | Tests on tiny traces with hand-worked answers. Real runs: makespan 136.9 days matches the trace length. After each change, earlier baseline numbers stayed the same (checked by AI) |
 | sim/som.py, sim/som_placement.py | Tests: the BMU is the closest cell; an update moves the BMU most and far cells least. A 1 x 1 map gives exactly the same schedule as best-fit (test), so any difference comes from the map |
-| sim/agents.py | One agent gives exactly the single-scheduler schedule (test). MPI agents give exactly the one-process schedule for 2, 3 and 4 agents on part of the trace (AI). TODO (what i still have todo) is full trace with 5 agents, `mpirun -n 5 python3 -m scripts.check_mpi_equals_local ...`, result: |
+| sim/agents.py | One agent gives exactly the single-scheduler schedule (test). MPI agents give exactly the one-process schedule for 2, 3 and 4 agents on part of the trace (AI). Full trace with 5 agents, all four designs: identical (I ran it on my Mac, Dec 7) |
 | Whole test suite | 86 tests pass on my Mac (Nov 15) |
 | Experiments | All run on my Mac (baselines, RQ1 192 runs, RQ2 30 runs, exchange benchmark k = 2-8, SOM map-size sweep). My RQ2 results were identical to Claude's earlier run of the same code, run by run |
 | Figures | Checked axis labels and units by eye; numbers match the result files |

@@ -173,6 +173,8 @@ RQ3 (exchange benchmark, Apple M5, Open MPI 5.0.11; median of 5 runs x 200 excha
 - Update II was cancelled; the final paper and presentation are due Dec 14.
 - The professor's answer on next directions (A: size histogram vs SOM summary, B: agents passing jobs or idle GPUs, C: perfect-runtime upper bound, D: Helios trace with team quotas): "try all of them and see where they go". Plan: A before Dec 14 if time allows; the rest are future work in the paper and the capstone over winter.
 - Dec 7: AI_USAGE.md and DESIGN.md brought up to date (AI-drafted, checked by me).
+- Dec 7, MPI check on the full trace with 5 agents (my Mac): MPI and one-process schedules identical in all four designs. In these runs the exchange took 88-93% of the run time (0.25 ms per exchange with one demand number, 352 B per agent; 0.32 ms with the SOM summary, 13,120 B per agent): 37 times more bytes cost only 30% more time. The bare Allgather in the benchmark takes about 0.012 ms at k = 5, so the exchange time is mostly agents waiting for the busiest agent and computing the re-division, not moving data. The timer covers both; splitting them needs finer timing (future work).
+- Dec 7: README results summary (drafted in another Claude chat) corrected to use medians over seeds, matching the figures: +34% (not +31%), 16.6 / 78.6 min (not 19.6 / 80.3), 165.1 min (not 160.8), 28-53% (not 26-53%).
 
 ## Risks and backup
 
