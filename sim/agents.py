@@ -23,6 +23,11 @@ Two choices make the 2 x 2 design (decision D19):
                         Same GPU budget per agent, but 8-GPU machines go first
                         to agents whose map says they have big jobs. Maps are
                         averaged after each exchange, as in the proposal.
+            "hist"      a plain histogram: the agent's recent demand in 4 job-size
+                        groups (1, 2-4, 5-8, over 8 GPUs). Same rule as "som"
+                        (8-GPU machines first to agents with big jobs), but the
+                        big-job share is counted directly, with no map. It tests
+                        whether the SOM adds anything beyond the job sizes.
 
 Machines move only when fully idle (decision D14), so running jobs are never
 disturbed. Every agent computes the same plan from the same gathered
@@ -46,12 +51,23 @@ from sim.simulator import ARRIVE, BACKFILL_WINDOW, FINISH, JobQueue
 from sim.som_placement import REBALANCE_EVERY, SomPlacer
 
 INSIDE = ("best_fit", "som")
-SHARE = ("demand", "som")
+SHARE = ("demand", "som", "hist")
 SIZES = (2, 4, 8)          # machine sizes in the Philly clusters
 BIG_JOB = 5                # a job with at least this many GPUs needs an 8-GPU machine
+HIST_EDGES = (1, 4, 8)     # share="hist" size groups: 1, 2-4, 5-8, over 8 GPUs
+BIG_GROUP = 2              # groups from this index on hold the big jobs (>= BIG_JOB GPUs)
+assert HIST_EDGES[BIG_GROUP - 1] + 1 == BIG_JOB
 TAIL = 3 + 3 + 4           # idle machines per size, owned machines per size, front job GPUs, pending, next event, need
 BUDGET = "need"            # what sets each agent's GPU budget (see plan_transfers)
 CHANGED = 1e-3             # a map cell counts as "changed" if any weight moved more than this
+
+
+def size_group(num_gpus):
+    """Index of the share="hist" group a job of num_gpus GPUs falls in."""
+    for group, edge in enumerate(HIST_EDGES):
+        if num_gpus <= edge:
+            return group
+    return len(HIST_EDGES)
 
 
 def group_vcs(jobs, k):
@@ -110,6 +126,7 @@ class Agent:
         self.mapper = SomPlacer(self.machines, rows=som_size, cols=som_size, seed=seed) if uses_map else None
         self.placer = self.mapper if inside == "som" else None
         self.demand = 0.0                     # "demand" summary: halved every hour
+        self.hist = np.zeros(len(HIST_EDGES) + 1)   # "hist" summary: same demand, split by job size
         self.next_decay = None
         self.events = [(jobs[i]["arrival"], ARRIVE, i) for i in mine]
         heapq.heapify(self.events)
@@ -149,10 +166,11 @@ class Agent:
                         progress = True
 
     def decay(self, now):
-        """Halve the "demand" summary once every hour of simulated time."""
+        """Halve the "demand" and "hist" summaries once every hour of simulated time."""
         if self.next_decay is None or now >= self.next_decay:
             if self.next_decay is not None:
                 self.demand *= 0.5
+                self.hist *= 0.5
             self.next_decay = now + REBALANCE_EVERY
 
     def run_until(self, t_end):
@@ -171,7 +189,9 @@ class Agent:
                 job = self.jobs[i]
                 if self.mapper is not None:
                     self.mapper.on_arrival(i, job, self.estimator)
-                self.demand += job["num_gpus"] * self.estimator.estimate(job.get("user"))
+                work = job["num_gpus"] * self.estimator.estimate(job.get("user"))
+                self.demand += work
+                self.hist[size_group(job["num_gpus"])] += work
                 self.waiting.push(i)
             self.start_jobs(now)
 
@@ -194,7 +214,8 @@ class Agent:
     def summary(self):
         """The fixed-size message this agent sends, as one float64 vector.
 
-        share="demand": [demand] + tail;  share="som": [map weights, demand per cell] + tail.
+        share="demand": [demand] + tail;  share="som": [map weights, demand per cell] + tail;
+        share="hist": [demand per job-size group] + tail.
         tail = idle machines per size, owned machines per size, GPUs of the
         front waiting job, jobs still pending, time of the next event.
         """
@@ -205,6 +226,8 @@ class Agent:
         tail += [front, self.pending(), self.next_event(), self.need()]
         if self.share == "demand":
             head = [self.demand]
+        elif self.share == "hist":
+            head = list(self.hist)
         else:
             weights = self.mapper.som.weights
             if self.last_known is not None:
@@ -277,6 +300,8 @@ def plan_transfers(gathered, share, total_machines, mapper=None):
          "som":    first, each agent gets the 8-GPU machines its big jobs need
                    (its share of map demand in cells whose typical job has
                    >= 5 GPUs, times its budget); then the same filling as "demand".
+         "hist":   the same as "som", but the big-job share is read from the
+                   size groups 5-8 and over 8 GPUs instead of from the map.
     3. Move toward the targets, but only with machines that are idle now.
     """
     k = len(gathered)
@@ -288,6 +313,10 @@ def plan_transfers(gathered, share, total_machines, mapper=None):
 
     if share == "demand":
         demand = gathered[:, 0].copy()
+    elif share == "hist":
+        per_group = gathered[:, :len(HIST_EDGES) + 1]
+        demand = per_group.sum(axis=1)
+        big_share = per_group[:, BIG_GROUP:].sum(axis=1) / np.maximum(demand, 1e-12)
     else:
         cells = mapper.som.cells
         dim = mapper.som.dim
@@ -303,7 +332,7 @@ def plan_transfers(gathered, share, total_machines, mapper=None):
 
     target = [[0] * len(SIZES) for _ in range(k)]
     left = dict(total_machines)
-    if share == "som":
+    if share in ("som", "hist"):
         want8 = np.floor(budget * big_share / 8.0)
         want8 = np.maximum(want8, np.where(front >= BIG_JOB, np.ceil(front / 8.0), 0))
         if want8.sum() > left.get(8, 0):

@@ -37,6 +37,9 @@ def test_agent_experiments_cover_every_design():
     # 2 queues x 4 values of k x 4 designs x 3 seeds
     assert len(rq1) == 2 * 4 * 4 * 3
     assert {(r[4], r[5]) for r in rq1} == {("best_fit", "demand"), ("best_fit", "som"), ("som", "demand"), ("som", "som")}
+    # Experiment A: best-fit inside, histogram summary only -> 2 queues x 4 values of k x 3 seeds
+    hist = run_agents.configs("rq1", ["c.csv"], insides=("best_fit",), shares=("hist",))
+    assert len(hist) == 2 * 4 * 3 and {(r[4], r[5]) for r in hist} == {("best_fit", "hist")}
     rq2 = run_agents.configs("rq2", ["c.csv"])
     assert len(rq2) == 5 * 2 * 3
     assert {r[3] for r in rq2} == {10, 60, 300, 900, 3600}

@@ -4,12 +4,14 @@ import numpy as np
 import pytest
 
 from sim.agents import (
+    HIST_EDGES,
     SIZES,
     TAIL,
     group_vcs,
     next_window,
     plan_transfers,
     run_local,
+    size_group,
     split_machines,
 )
 from sim.simulator import simulate
@@ -73,6 +75,40 @@ def test_plan_never_moves_a_busy_machine():
     assert plan_transfers(rows, "demand", {2: 0, 4: 0, 8: 2}) == []
 
 
+def test_size_groups():
+    assert [size_group(g) for g in (1, 2, 4, 5, 8, 16, 64)] == [0, 1, 1, 2, 2, 3, 3]
+
+
+# Two agents that each need 16 GPUs. Cluster: four 4-GPU machines (all idle, owned by
+# agent 0) and two 8-GPU machines (both idle, owned by agent 1). Sizes in order (2, 4, 8).
+CLUSTER = {2: 0, 4: 4, 8: 2}
+IDLE0 = dict(idle=[0, 4, 0], owned=[0, 4, 0], need=16)
+IDLE1 = dict(idle=[0, 0, 2], owned=[0, 0, 2], need=16)
+
+
+def test_demand_splits_the_8gpu_machines_evenly():
+    # Budgets 16 and 16. Machines are dealt biggest first to the agent furthest below
+    # its budget (ties: lowest index): 8 -> 0, 8 -> 1, then 4 -> 0, 1, 0, 1.
+    # Agent 0 gives two 4-GPU machines, agent 1 gives one 8-GPU machine.
+    rows = np.stack([summary_row([1.0], **IDLE0), summary_row([1.0], **IDLE1)])
+    assert plan_transfers(rows, "demand", CLUSTER) == [(0, 1, 4, 2), (1, 0, 8, 1)]
+
+
+def test_hist_gives_the_8gpu_machines_to_the_agent_with_big_jobs():
+    # Agent 0's recent demand is all 5-8 GPU jobs, agent 1's all 1-GPU jobs.
+    # Agent 0 wants floor(16 x 1.0 / 8) = 2 machines of 8 GPUs; agent 1 wants none,
+    # so it gets the four 4-GPU machines instead.
+    groups = len(HIST_EDGES) + 1
+    rows = np.stack([summary_row([0, 0, 10.0, 0], **IDLE0), summary_row([10.0, 0, 0, 0], **IDLE1)])
+    assert rows.shape[1] == groups + TAIL
+    assert plan_transfers(rows, "hist", CLUSTER) == [(0, 1, 4, 4), (1, 0, 8, 2)]
+
+
+def test_hist_without_big_jobs_plans_like_demand():
+    rows = np.stack([summary_row([3.0, 1.0, 0, 0], **IDLE0), summary_row([10.0, 0, 0, 0], **IDLE1)])
+    assert plan_transfers(rows, "hist", CLUSTER) == [(0, 1, 4, 2), (1, 0, 8, 1)]
+
+
 def test_next_window_skips_empty_windows():
     assert next_window(120, 1000, 60, pending=5) == 960     # jump to the window holding t=1000
     assert next_window(120, 130, 60, pending=5) == 120      # never go back
@@ -80,7 +116,7 @@ def test_next_window_skips_empty_windows():
     assert next_window(120, float("inf"), 60, pending=3) == 120             # stuck jobs: keep exchanging
 
 
-@pytest.mark.parametrize("inside,share", [("best_fit", "demand"), ("som", "som")])
+@pytest.mark.parametrize("inside,share", [("best_fit", "demand"), ("best_fit", "hist"), ("som", "som")])
 def test_one_agent_is_exactly_the_single_scheduler(inside, share):
     jobs = random_trace()
     results, stats = run_local(jobs, MACHINES, k=1, tau=60, inside=inside, share=share, seed=0, som_size=3)
@@ -92,7 +128,8 @@ def test_one_agent_is_exactly_the_single_scheduler(inside, share):
     assert stats["machines_moved"] == 0
 
 
-@pytest.mark.parametrize("inside,share", [("best_fit", "demand"), ("best_fit", "som"), ("som", "demand"), ("som", "som")])
+@pytest.mark.parametrize("inside,share", [("best_fit", "demand"), ("best_fit", "som"), ("best_fit", "hist"),
+                                          ("som", "demand"), ("som", "som"), ("som", "hist")])
 def test_several_agents_finish_every_job_and_keep_every_machine(inside, share):
     # run_local checks after every exchange that no machine is lost or doubled,
     # and at the end that every job started and finished once.
@@ -114,3 +151,9 @@ def test_summary_size_depends_on_the_map_not_the_cluster():
     per_exchange = (3 * 3 * 3 + 3 * 3 + TAIL) * 8   # float64 bytes from one other agent
     assert a["summary_bytes"] / a["exchanges"] == per_exchange
     assert b["summary_bytes"] / b["exchanges"] == per_exchange
+
+
+def test_hist_summary_is_4_numbers_plus_the_tail():
+    jobs = random_trace(n=100, seed=3)
+    _, stats = run_local(jobs, MACHINES, k=2, tau=60, share="hist")
+    assert stats["summary_bytes"] / stats["exchanges"] == (len(HIST_EDGES) + 1 + TAIL) * 8

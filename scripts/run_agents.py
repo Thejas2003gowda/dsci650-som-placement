@@ -13,9 +13,14 @@ it is not a measure of spread.
 One-process mode gives the same schedule as MPI (scripts/check_mpi_equals_local.py)
 and is faster to sweep; MPI is used for the timing of the exchange.
 
+Experiment A: the "hist" summary (job-size histogram) instead of the SOM, with
+best-fit inside each agent; compare with scripts/compare_summaries.py.
+
 Run from the repository root:
     python3 -m scripts.run_agents rq1 data/jobs.csv data/machines_log.csv data/machines_log_93.csv
     python3 -m scripts.run_agents rq2 data/jobs.csv data/machines_log_93.csv
+    python3 -m scripts.run_agents rq1 data/jobs.csv data/machines_log.csv data/machines_log_93.csv \
+        --inside best_fit --share hist --out results/agents_hist.csv
 """
 
 import argparse
@@ -32,6 +37,7 @@ from sim.machines import load_machines
 from sim.simulator import first_submit, load_jobs_csv
 
 SEEDS = (0, 1, 2)
+SHARES = ("demand", "som")    # default: the designs of rq1/rq2; "hist" (experiment A) only when asked
 KS = (2, 3, 4, 5)
 TAUS = (10, 60, 300, 900, 3600)
 
@@ -45,21 +51,21 @@ def load_worker(jobs_path):
     FIRST = first_submit(jobs_path)
 
 
-def configs(experiment, cluster_paths):
+def configs(experiment, cluster_paths, insides=INSIDE, shares=SHARES):
     """(experiment, cluster, k, tau, inside, share, queue, seed) for every run."""
     runs = []
     if experiment == "rq1":
         for path in cluster_paths:
             for queue in ("fifo", "sjf"):
                 for k in KS:
-                    for inside in INSIDE:
-                        for share in SHARE:
+                    for inside in insides:
+                        for share in shares:
                             for seed in SEEDS:
                                 runs.append(("rq1", path, k, 60, inside, share, queue, seed))
     else:
         for path in cluster_paths:
             for tau in TAUS:
-                for share in SHARE:
+                for share in shares:
                     for seed in SEEDS:
                         runs.append(("rq2", path, 5, tau, "best_fit", share, "sjf", seed))
     return runs
@@ -107,13 +113,17 @@ def main():
     parser.add_argument("experiment", choices=("rq1", "rq2"))
     parser.add_argument("jobs", help="clean jobs, e.g. data/jobs.csv")
     parser.add_argument("clusters", nargs="+", help="cluster files")
+    parser.add_argument("--inside", nargs="+", choices=INSIDE, default=list(INSIDE),
+                        help="rq1 only: which inside designs to run (default: all)")
+    parser.add_argument("--share", nargs="+", choices=SHARE, default=list(SHARES),
+                        help="which summaries to run (default: demand som)")
     parser.add_argument("--out", default=None, help="CSV to write (default results/agents_<experiment>.csv)")
     parser.add_argument("--workers", type=int, default=None,
                         help="how many CPU cores to use (default: all). Fewer = slower and quieter, same results")
     args = parser.parse_args()
     out = args.out or f"results/agents_{args.experiment}.csv"
 
-    runs = configs(args.experiment, args.clusters)
+    runs = configs(args.experiment, args.clusters, insides=args.inside, shares=args.share)
     workers = args.workers or os.cpu_count()
     print(f"{len(runs)} runs on {workers} cores (several minutes)", flush=True)
     with Pool(processes=workers, initializer=load_worker, initargs=(args.jobs,)) as pool:
