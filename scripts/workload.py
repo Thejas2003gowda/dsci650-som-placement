@@ -1,6 +1,6 @@
 """Describe the workload before simulating it.
 
-Answers the professor's Update I questions ("what is the job arrival rate?",
+Answers the Update I questions ("what is the job arrival rate?",
 "did you make a distribution?") and gives the numbers needed to pick the
 load levels for RQ1:
   - how fast jobs arrive, and how bursty the arrivals are

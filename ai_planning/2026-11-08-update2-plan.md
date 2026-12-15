@@ -101,7 +101,7 @@ Defaults marked "default" can be changed by me at any time before the phase that
 
 | Task | What | Done when |
 |---|---|---|
-| 6.1 | Slide outline: I decide the point of each slide; Claude helps with layout and cutting words | 5-6 slides, answers to every professor question |
+| 6.1 | Slide outline: I decide the point of each slide; Claude helps with layout and cutting words | 5-6 slides, answers to every expected question |
 | 6.2 | Full code drill (30 min), focus on the exchange and correctness | I can trace any file |
 | 6.3 | Rehearse | Under 4:30 |
 | 6.4 | Wed Nov 18: buffer, export PDF, push, submit | Before 11:59 PM |
@@ -171,7 +171,7 @@ RQ3 (exchange benchmark, Apple M5, Open MPI 5.0.11; median of 5 runs x 200 excha
 ## Status Dec 7
 
 - Update II was cancelled; the final paper and presentation are due Dec 14.
-- The professor's answer on next directions (A: size histogram vs SOM summary, B: agents passing jobs or idle GPUs, C: perfect-runtime upper bound, D: Helios trace with team quotas): "try all of them and see where they go". Plan: A before Dec 14 if time allows; the rest are future work in the paper and the capstone over winter.
+- Next directions (A: size histogram vs SOM summary, B: agents passing jobs or idle GPUs, C: perfect-runtime upper bound, D: Helios trace with team quotas). Plan: A before Dec 14 if time allows (done Dec 9: experiment A); the rest are future work in the paper and the capstone over winter.
 - Dec 7: AI_USAGE.md and DESIGN.md brought up to date (AI-drafted, checked by me).
 - Dec 7, MPI check on the full trace with 5 agents (my Mac): MPI and one-process schedules identical in all four designs. In these runs the exchange took 88-93% of the run time (0.25 ms per exchange with one demand number, 352 B per agent; 0.32 ms with the SOM summary, 13,120 B per agent): 37 times more bytes cost only 30% more time. The bare Allgather in the benchmark takes about 0.012 ms at k = 5, so the exchange time is mostly agents waiting for the busiest agent and computing the re-division, not moving data. The timer covers both; splitting them needs finer timing (future work).
 - Dec 7: README results summary (drafted in another Claude chat) corrected to use medians over seeds, matching the figures: +34% (not +31%), 16.6 / 78.6 min (not 19.6 / 80.3), 165.1 min (not 160.8), 28-53% (not 26-53%).

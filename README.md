@@ -28,11 +28,12 @@ Results with randomness (agents, SOM) are the median of 3 seeds, as in the figur
 
 - A SOM placer on its own did not beat best-fit (first in, first out: 112.7 min mean wait with a 1x1 map, up to 165.1 min with 10x10).
 - With 4 to 5 agents, sharing the SOM summary instead of one demand number cut mean wait in 7 of 8 settings, by 28 to 53% (not with 2 agents).
+- A plain job-size count (4 numbers, 112 B per agent) instead of the SOM summary (3,280 B) cut mean wait in 8 of 8 of those settings, by 16 to 54%: close to the SOM summary, so what helps is knowing job sizes, not the map (step 18).
 - `scripts/check_mpi_equals_local.py` with 5 MPI processes gives exactly the same schedule as one process in all four setups, on the full trace.
 - In those MPI runs the exchange takes about 90% of the run time (0.25-0.34 ms per exchange), while bytes barely matter: 352 B vs 13,120 B per agent per exchange costs only 30% more time. The time goes to agents waiting for the busiest one and to re-dividing machines, not to moving data.
 - Exchange benchmark (10x10 map, one laptop): with Allgather the bytes grow with the number of agents. Sending only the changed cells (5% changed) cuts bytes by 93% but is slower, because it needs two MPI calls instead of one.
 
-Result files are written to `results/` (not committed); steps 12 to 17 below recreate them.
+Result files are written to `results/` (not committed); steps 12 to 18 below recreate them.
 
 ## Requirements
 
@@ -152,6 +153,14 @@ Run all commands from the repository root.
     ```bash
     python3 -m scripts.figures_rq
     ```
+18. Experiment A: replace the SOM summary with a plain job-size count (the
+    agent's recent work in 4 size groups: 1, 2-4, 5-8 and over 8 GPUs), with
+    best-fit inside each agent; writes `results/agents_hist.csv`, then prints
+    one number vs SOM summary vs size count side by side (needs step 15 first):
+    ```bash
+    python3 -m scripts.run_agents rq1 data/jobs.csv data/machines_log.csv data/machines_log_93.csv --inside best_fit --share hist --out results/agents_hist.csv
+    python3 -m scripts.compare_summaries results/agents_rq1.csv results/agents_hist.csv
+    ```
 
 ## Data decisions
 
@@ -199,7 +208,8 @@ Run all commands from the repository root.
 | `sim/agents.py` | Multi-agent scheduling: agents, windows, the exchange, machine re-division; one-process and MPI modes |
 | `tests/test_agents.py` | Tests for `sim/agents.py`, including "one agent = the single scheduler" |
 | `scripts/check_mpi_equals_local.py` | Correctness: MPI agents give the same schedule as one-process agents |
-| `scripts/run_agents.py` | Runs the RQ1 and RQ2 multi-agent experiments in parallel |
+| `scripts/run_agents.py` | Runs the RQ1 and RQ2 multi-agent experiments in parallel; `--inside` and `--share` pick designs (experiment A) |
+| `scripts/compare_summaries.py` | Experiment A: mean wait with one number vs SOM summary vs size count |
 | `scripts/bench_exchange.py` | RQ3: bytes and time of one map exchange by method, map size and number of agents |
 | `scripts/figures_rq.py` | Figures for RQ1 (agents vs central), RQ2 (time between exchanges) and RQ3 (exchange cost) |
 | `scripts/mpi_hello.py` | MPI install check: each process prints its rank, then one Allgather |

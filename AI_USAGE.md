@@ -4,7 +4,7 @@
 
 - Claude (claude.ai), Oct 14-19, 2026: an early prototype simulator. Discarded on Oct 23; no code from it is in this repo.
 - Claude (claude.ai), Oct 23-26, 2026 (Update I): planning, exploring the trace data, writing code in small steps from my decisions, and slide layout.
-- Claude (claude.ai), Nov 8 to Dec 2026, with read and write access to this repo folder that I granted: a written execution plan, writing code, tests and scripts straight into this repo, running them on a copy of my data, analysing the results, drawing figures, drafting README sections, the plan, DESIGN.md changes and this file, and drafting messages to my professor about results and next steps.
+- Claude (claude.ai), Nov 8 to Dec 2026, with read and write access to this repo folder that I granted: a written execution plan, writing code, tests and scripts straight into this repo, running them on a copy of my data, analysing the results, drawing figures, drafting README sections, the plan, DESIGN.md changes and this file, and drafting messages about results and next steps.
 
 ## How I worked with AI
 
@@ -24,12 +24,13 @@
 | .gitignore | No |
 | requirements.txt | First version mine; mpi4py and matplotlib added by AI |
 | sim/ (trace, machines, cluster, simulator, metrics, estimator, som, som_placement, agents) | Yes |
-| tests/ (all 10 test files, 86 tests) | Yes |
-| scripts/ (compare_runtimes, mpi_hello, workload, compare_waits, figures_workload, calibrate_cluster, run_baselines, figures_som, run_agents, check_mpi_equals_local, bench_exchange, figures_rq) | Yes |
+| tests/ (all 10 test files, 94 tests) | Yes |
+| scripts/ (compare_runtimes, mpi_hello, workload, compare_waits, figures_workload, calibrate_cluster, run_baselines, figures_som, run_agents, check_mpi_equals_local, bench_exchange, figures_rq, compare_summaries) | Yes |
 | Figures in results/figures | Drawn by the AI-written scripts above; run by me on my Mac |
 | Analysis of results (numbers in the plan) | AI, from my result files; I re-ran every experiment on my Mac |
 | Update I slides | Layout and wording by AI; content from my decisions |
-| Final slides and final paper | Not made yet |
+| Final presentation | AI-generated; I gave the content and reviewed it |
+| Final paper | Not made yet |
 
 ## How I checked it
 
@@ -41,7 +42,8 @@
 | sim/cluster.py, sim/simulator.py | Tests on tiny traces with hand-worked answers. Real runs: makespan 136.9 days matches the trace length. After each change, earlier baseline numbers stayed the same (checked by AI) |
 | sim/som.py, sim/som_placement.py | Tests: the BMU is the closest cell; an update moves the BMU most and far cells least. A 1 x 1 map gives exactly the same schedule as best-fit (test), so any difference comes from the map |
 | sim/agents.py | One agent gives exactly the single-scheduler schedule (test). MPI agents give exactly the one-process schedule for 2, 3 and 4 agents on part of the trace (AI). Full trace with 5 agents, all four designs: identical (I ran it on my Mac, Dec 7) |
-| Whole test suite | 86 tests pass on my Mac (Nov 15) |
-| Experiments | All run on my Mac (baselines, RQ1 192 runs, RQ2 30 runs, exchange benchmark k = 2-8, SOM map-size sweep). My RQ2 results were identical to Claude's earlier run of the same code, run by run |
+| Whole test suite | 86 tests pass on my Mac (Nov 15); 94 after experiment A (Dec 9) |
+| Experiments | All run on my Mac (baselines, RQ1 192 runs, RQ2 30 runs, exchange benchmark k = 2-8, SOM map-size sweep, experiment A 48 runs). My RQ2 results were identical to Claude's earlier run of the same code, run by run |
+| Experiment A (size-count summary, `share="hist"` in sim/agents.py) | 8 new tests, including a hand-worked plan; I ran the 48 runs on my Mac (Dec 9) |
 | Figures | Checked axis labels and units by eye; numbers match the result files |
 
